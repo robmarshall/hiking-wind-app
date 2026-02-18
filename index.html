@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wind Direction Explorer</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #0e1117;
+    --surface: rgba(14, 17, 23, 0.88);
+    --surface-solid: #161a22;
+    --border: rgba(255,255,255,0.08);
+    --border-focus: rgba(255,255,255,0.2);
+    --text: #e4e8ef;
+    --text-dim: #7a8394;
+    --accent: #4fd1c5;
+    --accent-glow: rgba(79, 209, 197, 0.15);
+    --danger: #f56565;
+    --radius: 10px;
+    --mono: 'DM Mono', monospace;
+    --sans: 'Instrument Sans', sans-serif;
+  }
+
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  #map {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+  }
+
+  /* --- Wind Arrow Overlay --- */
+  .wind-overlay {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 1000;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .wind-arrow-ring {
+    width: 130px;
+    height: 130px;
+    border-radius: 50%;
+    border: 2px solid rgba(79, 209, 197, 0.25);
+    background: radial-gradient(circle, rgba(14,17,23,0.7) 0%, rgba(14,17,23,0.3) 70%, transparent 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    backdrop-filter: blur(4px);
+  }
+
+  .wind-arrow-ring::before {
+    content: '';
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    border: 1px solid rgba(79,209,197,0.08);
+  }
+
+  .compass-tick {
+    position: absolute;
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 300;
+    color: var(--text-dim);
+    letter-spacing: 0.5px;
+  }
+  .compass-tick.n { top: 4px; }
+  .compass-tick.s { bottom: 4px; }
+  .compass-tick.e { right: 6px; }
+  .compass-tick.w { left: 6px; }
+
+  .wind-arrow-svg {
+    transition: transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+    filter: drop-shadow(0 0 12px rgba(79,209,197,0.4));
+  }
+
+  .wind-unknown {
+    font-family: var(--mono);
+    font-size: 36px;
+    font-weight: 500;
+    color: var(--text-dim);
+    animation: pulse-unknown 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse-unknown {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 1; }
+  }
+
+  .wind-meta {
+    background: var(--surface);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 4px 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+  }
+
+  .wind-meta.unknown { color: var(--text-dim); }
+
+  /* --- Controls Panel --- */
+  .controls {
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 320px;
+    width: calc(100vw - 32px);
+  }
+
+  .control-card {
+    background: var(--surface);
+    backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 7px 8px;
+  }
+
+  .control-label {
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--text-dim);
+    margin-bottom: 8px;
+  }
+
+  .search-wrap {
+    position: relative;
+  }
+
+  .search-wrap input {
+    width: 100%;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px 10px 34px;
+    font-family: var(--sans);
+    font-size: 14px;
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  .search-wrap input::placeholder { color: var(--text-dim); }
+  .search-wrap input:focus { border-color: var(--border-focus); }
+
+  .search-icon {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-dim);
+    pointer-events: none;
+  }
+
+  .search-results {
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 180px;
+    overflow-y: auto;
+  }
+
+  .search-result {
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+    transition: background 0.15s;
+    line-height: 1.3;
+  }
+
+  .search-result:hover { background: rgba(255,255,255,0.06); }
+
+  .date-time-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .date-time-row input {
+    flex: 0 0 50%;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.2s;
+    color-scheme: dark;
+  }
+
+  .date-time-row input:focus { border-color: var(--border-focus); }
+
+  .time-current {
+    flex: 1;
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 500;
+    color: var(--text);
+    text-align: center;
+    letter-spacing: 1px;
+  }
+
+  .time-slider-wrap {
+    margin-top: 10px;
+  }
+
+  .time-labels {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 4px;
+  }
+
+  .time-labels span {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    width: 100%;
+    height: 4px;
+    background: rgba(255,255,255,0.08);
+    border-radius: 2px;
+    outline: none;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    box-shadow: 0 0 10px rgba(79,209,197,0.4);
+    border: 2px solid var(--bg);
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    box-shadow: 0 0 10px rgba(79,209,197,0.4);
+    border: 2px solid var(--bg);
+  }
+
+  /* --- Loading --- */
+  .loading-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    background: var(--accent);
+    border-radius: 50%;
+    animation: blink 1.2s infinite;
+    margin-left: 4px;
+  }
+
+  @keyframes blink {
+    0%, 100% { opacity: 0.2; }
+    50% { opacity: 1; }
+  }
+
+  /* --- Branding --- */
+  .brand {
+    position: fixed;
+    bottom: 16px;
+    left: 16px;
+    z-index: 1000;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-dim);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    background: var(--surface);
+    backdrop-filter: blur(12px);
+    padding: 6px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    pointer-events: none;
+  }
+
+  /* --- Status pill --- */
+  .status-pill {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 1000;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.5px;
+    padding: 6px 12px;
+    border-radius: 20px;
+    background: var(--surface);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    transition: all 0.3s;
+  }
+
+  .status-pill.loading { color: var(--accent); border-color: rgba(79,209,197,0.2); }
+  .status-pill.error { color: var(--danger); border-color: rgba(245,101,101,0.2); }
+
+  /* Leaflet overrides */
+  .leaflet-control-attribution { display: none !important; }
+  .leaflet-control-zoom {
+    border: none !important;
+    margin: 16px !important;
+  }
+  .leaflet-control-zoom a {
+    background: var(--surface-solid) !important;
+    color: var(--text) !important;
+    border: 1px solid var(--border) !important;
+    width: 34px !important;
+    height: 34px !important;
+    line-height: 34px !important;
+    font-size: 16px !important;
+    border-radius: 8px !important;
+    backdrop-filter: blur(12px);
+  }
+  .leaflet-control-zoom a:first-child { margin-bottom: 4px !important; border-radius: 8px !important; }
+  .leaflet-control-zoom a:last-child { border-radius: 8px !important; }
+  .leaflet-control-zoom a:hover { background: rgba(255,255,255,0.1) !important; }
+
+  @media (max-width: 480px) {
+    .controls { max-width: none; width: calc(100vw - 24px); left: 12px; top: 12px; }
+    .wind-arrow-ring { width: 100px; height: 100px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<!-- Wind Arrow Overlay -->
+<div class="wind-overlay">
+  <div class="wind-arrow-ring">
+    <span class="compass-tick n">N</span>
+    <span class="compass-tick s">S</span>
+    <span class="compass-tick e">E</span>
+    <span class="compass-tick w">W</span>
+    <div id="arrowContainer">
+      <span class="wind-unknown" id="unknownMark">?</span>
+    </div>
+  </div>
+  <div class="wind-meta" id="windMeta">NO DATA</div>
+</div>
+
+<!-- Controls -->
+<div class="controls">
+  <div class="control-card">
+    <div class="date-time-row">
+      <input type="date" id="dateInput" />
+      <div class="time-current" id="timeDisplay">12:00</div>
+    </div>
+    <div class="time-slider-wrap">
+      <input type="range" id="timeSlider" min="0" max="23" value="12" step="1" />
+      <div class="time-labels">
+        <span>00:00</span>
+        <span>06:00</span>
+        <span>12:00</span>
+        <span>18:00</span>
+        <span>23:00</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="status-pill" id="statusPill">READY</div>
+<div class="brand">Wind Explorer</div>
+
+<script>
+(function() {
+  // --- State ---
+  const defaultLat = 50.5719;
+  const defaultLng = -3.9207;
+
+  // Load last viewed location from localStorage
+  let savedLocation = null;
+  try {
+    const saved = localStorage.getItem('wind_last_location');
+    if (saved) savedLocation = JSON.parse(saved);
+  } catch(e) {}
+
+  let currentLat = savedLocation ? savedLocation.lat : defaultLat;
+  let currentLng = savedLocation ? savedLocation.lng : defaultLng;
+  let currentHour = 12;
+  let currentDate = '';
+  let windCache = {};
+  let fetchController = null;
+
+  // --- Save location to localStorage on change ---
+  function saveLocation() {
+    try {
+      localStorage.setItem('wind_last_location', JSON.stringify({ lat: currentLat, lng: currentLng }));
+    } catch(e) {}
+  }
+
+  // --- Map init ---
+  const map = L.map('map', {
+    center: [currentLat, currentLng],
+    zoom: 10,
+    zoomControl: false
+  });
+
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+  // --- Try geolocation, fall back to saved/default ---
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        currentLat = pos.coords.latitude;
+        currentLng = pos.coords.longitude;
+        map.setView([currentLat, currentLng], 10);
+        saveLocation();
+        updateWind();
+      },
+      () => {
+        // Geolocation denied/failed — use saved or default (already set)
+        updateWind();
+      },
+      { timeout: 5000 }
+    );
+  }
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19
+  }).addTo(map);
+
+  // --- Set today as default ---
+  const today = new Date();
+  const todayStr = today.toISOString().split('T')[0];
+  const dateInput = document.getElementById('dateInput');
+  dateInput.value = todayStr;
+  currentDate = todayStr;
+
+  // Set reasonable date range (2 years back, 16 days forward)
+  const minDate = new Date(today);
+  minDate.setFullYear(minDate.getFullYear() - 2);
+  const maxDate = new Date(today);
+  maxDate.setDate(maxDate.getDate() + 16);
+  dateInput.min = minDate.toISOString().split('T')[0];
+  dateInput.max = maxDate.toISOString().split('T')[0];
+
+  // Set hour to current hour
+  const nowHour = today.getHours();
+  document.getElementById('timeSlider').value = nowHour;
+  currentHour = nowHour;
+  updateTimeDisplay();
+
+  // --- DOM refs ---
+  const arrowContainer = document.getElementById('arrowContainer');
+  const unknownMark = document.getElementById('unknownMark');
+  const windMeta = document.getElementById('windMeta');
+  const statusPill = document.getElementById('statusPill');
+  const timeSlider = document.getElementById('timeSlider');
+
+  // --- Arrow SVG ---
+  const arrowSVG = `<svg class="wind-arrow-svg" id="windArrow" width="56" height="56" viewBox="0 0 56 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M28 4L38 44L28 36L18 44L28 4Z" fill="#4fd1c5" stroke="#4fd1c5" stroke-width="1.5" stroke-linejoin="round"/>
+  </svg>`;
+
+  function showArrow(degrees) {
+    // Wind direction in meteorology = where wind comes FROM
+    // Arrow should point in the direction wind is GOING (add 180°)
+    const rotation = (degrees + 180) % 360;
+    arrowContainer.innerHTML = arrowSVG;
+    const arrow = document.getElementById('windArrow');
+    arrow.style.transform = `rotate(${rotation}deg)`;
+    windMeta.classList.remove('unknown');
+  }
+
+  function showUnknown() {
+    arrowContainer.innerHTML = `<span class="wind-unknown">?</span>`;
+    windMeta.textContent = 'NO DATA';
+    windMeta.classList.add('unknown');
+  }
+
+  function setStatus(text, type = '') {
+    statusPill.textContent = text;
+    statusPill.className = 'status-pill' + (type ? ' ' + type : '');
+  }
+
+  function updateTimeDisplay() {
+    const h = String(currentHour).padStart(2, '0');
+    document.getElementById('timeDisplay').textContent = `${h}:00`;
+  }
+
+  function getCacheKey(lat, lng, date) {
+    return `${lat.toFixed(2)}_${lng.toFixed(2)}_${date}`;
+  }
+
+  // --- Fetch wind data ---
+  async function fetchWindData(lat, lng, date) {
+    const key = getCacheKey(lat, lng, date);
+    if (windCache[key]) return windCache[key];
+
+    if (fetchController) fetchController.abort();
+    fetchController = new AbortController();
+
+    setStatus('FETCHING…', 'loading');
+
+    try {
+      const todayDate = new Date().toISOString().split('T')[0];
+      const targetDate = new Date(date);
+      const todayObj = new Date(todayDate);
+      const diffDays = Math.floor((targetDate - todayObj) / (1000 * 60 * 60 * 24));
+
+      let url;
+      if (diffDays <= 16 && diffDays >= -5) {
+        // Use forecast API (covers past ~5 days and future ~16 days)
+        url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&hourly=wind_direction_10m,wind_speed_10m&start_date=${date}&end_date=${date}&timezone=auto`;
+      } else {
+        // Use historical archive
+        url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lng}&hourly=wind_direction_10m,wind_speed_10m&start_date=${date}&end_date=${date}&timezone=auto`;
+      }
+
+      const resp = await fetch(url, { signal: fetchController.signal });
+      if (!resp.ok) throw new Error(`API error: ${resp.status}`);
+      const data = await resp.json();
+
+      if (data.hourly && data.hourly.wind_direction_10m) {
+        windCache[key] = {
+          directions: data.hourly.wind_direction_10m,
+          speeds: data.hourly.wind_speed_10m
+        };
+        setStatus('OK');
+        return windCache[key];
+      } else {
+        setStatus('NO DATA');
+        return null;
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') return null;
+      console.error(err);
+      setStatus('ERROR', 'error');
+      return null;
+    }
+  }
+
+  // --- Update wind display ---
+  async function updateWind() {
+    const data = await fetchWindData(currentLat, currentLng, currentDate);
+    if (data && data.directions[currentHour] != null) {
+      const dir = data.directions[currentHour];
+      const speed = data.speeds[currentHour];
+      showArrow(dir);
+      const cardinal = degToCardinal(dir);
+      windMeta.textContent = `${cardinal} ${Math.round(dir)}° · ${speed} km/h`;
+    } else {
+      showUnknown();
+    }
+  }
+
+  function degToCardinal(deg) {
+    const dirs = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+    return dirs[Math.round(deg / 22.5) % 16];
+  }
+
+  // --- Event listeners ---
+  dateInput.addEventListener('change', (e) => {
+    currentDate = e.target.value;
+    updateWind();
+  });
+
+  timeSlider.addEventListener('input', (e) => {
+    currentHour = parseInt(e.target.value);
+    updateTimeDisplay();
+    // Update display from cache immediately if possible
+    const key = getCacheKey(currentLat, currentLng, currentDate);
+    const cached = windCache[key];
+    if (cached && cached.directions[currentHour] != null) {
+      const dir = cached.directions[currentHour];
+      const speed = cached.speeds[currentHour];
+      showArrow(dir);
+      const cardinal = degToCardinal(dir);
+      windMeta.textContent = `${cardinal} ${Math.round(dir)}° · ${speed} km/h`;
+    } else {
+      updateWind();
+    }
+  });
+
+  // Update while dragging (debounced) and on move end
+  let moveTimeout = null;
+  function onMapMove() {
+    const center = map.getCenter();
+    currentLat = center.lat;
+    currentLng = center.lng;
+    saveLocation();
+    clearTimeout(moveTimeout);
+    moveTimeout = setTimeout(() => updateWind(), 300);
+  }
+  map.on('move', onMapMove);
+  map.on('moveend', onMapMove);
+
+  // --- Initial fetch (only if no geolocation attempt) ---
+  if (!navigator.geolocation) {
+    updateWind();
+  }
+})();
+</script>
+</body>
+</html>
